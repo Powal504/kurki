@@ -6,8 +6,6 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class AiSecurityFixer {
 
@@ -47,7 +45,7 @@ public class AiSecurityFixer {
                 
                 ZADANIE:
                 1. Zaktualizuj Dockerfile (np. dodaj 'RUN apk update && apk upgrade --no-cache' w obrazie runtime lub podbij tagi obrazów bazowych).
-                2. Zaktualizuj wersje zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc lub dodaj sekcję <dependencyManagement> nadpisującą podatne biblioteki przechodnie jak netty, jackson, tomcat, postgresql).
+                2. Zaktualizuj wersje zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc lub dodaj sekcję <dependencyManagement> nadpisującą podatne biblioteki przechodnie jak netty, jackson, tomcat, postgresql). Nie podbijaj io.jsonwebtoken powyżej 0.11.5, aby nie zepsuć kompatybilności API w JwtService.
                 3. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (nie używaj bloków ```):
                 
                 <EXPLANATION>
@@ -77,7 +75,7 @@ public class AiSecurityFixer {
 
         HttpClient client = HttpClient.newHttpClient();
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey))
+                .uri(URI.create("[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=)" + apiKey))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();
@@ -89,13 +87,13 @@ public class AiSecurityFixer {
 
         String aiText = extractTextFromGeminiResponse(response.body());
 
-        String newExplanation = extractTagContent(aiText, "EXPLANATION");
-        String newDockerfile = extractTagContent(aiText, "DOCKERFILE");
-        String newPom = extractTagContent(aiText, "POM");
+        String newExplanation = extractTagContent(aiText, "EXPLANATION").trim();
+        String newDockerfile = stripMarkdownFences(extractTagContent(aiText, "DOCKERFILE"));
+        String newPom = stripMarkdownFences(extractTagContent(aiText, "POM"));
 
-        Files.writeString(Path.of("ai-explanation.md"), newExplanation.trim());
-        Files.writeString(Path.of("Dockerfile"), newDockerfile.trim() + "\n");
-        Files.writeString(Path.of("pom.xml"), newPom.trim() + "\n");
+        Files.writeString(Path.of("ai-explanation.md"), newExplanation + "\n");
+        Files.writeString(Path.of("Dockerfile"), newDockerfile + "\n");
+        Files.writeString(Path.of("pom.xml"), newPom + "\n");
 
         System.out.println("Pomyślnie zapisano poprawiony Dockerfile oraz pom.xml!");
     }
@@ -116,25 +114,74 @@ public class AiSecurityFixer {
     }
 
     private static String extractTextFromGeminiResponse(String json) {
-        Pattern pattern = Pattern.compile("\"text\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-        Matcher matcher = pattern.matcher(json);
-        if (matcher.find()) {
-            return matcher.group(1)
-                    .replace("\\n", "\n")
-                    .replace("\\r", "\r")
-                    .replace("\\t", "\t")
-                    .replace("\\\"", "\"")
-                    .replace("\\\\", "\\");
+        String key = "\"text\"";
+        int keyIdx = json.indexOf(key);
+        while (keyIdx != -1) {
+            int colonIdx = json.indexOf(':', keyIdx + key.length());
+            if (colonIdx == -1) break;
+            int startQuote = json.indexOf('"', colonIdx + 1);
+            if (startQuote == -1) break;
+
+            StringBuilder sb = new StringBuilder();
+            boolean escaped = false;
+            boolean closed = false;
+
+            for (int i = startQuote + 1; i < json.length(); i++) {
+                char c = json.charAt(i);
+                if (escaped) {
+                    switch (c) {
+                        case 'n' -> sb.append('\n');
+                        case 'r' -> sb.append('\r');
+                        case 't' -> sb.append('\t');
+                        case '\\' -> sb.append('\\');
+                        case '"' -> sb.append('"');
+                        default -> sb.append(c);
+                    }
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    closed = true;
+                    break;
+                } else {
+                    sb.append(c);
+                }
+            }
+
+            if (closed && sb.toString().contains("<POM>")) {
+                return sb.toString();
+            }
+            keyIdx = json.indexOf(key, startQuote + 1);
         }
-        throw new RuntimeException("Nie udało się odczytać pola 'text' z odpowiedzi Gemini: " + json);
+        throw new RuntimeException("Nie udało się odczytać poprawnej odpowiedzi z Gemini: " + json);
     }
 
     private static String extractTagContent(String text, String tag) {
-        Pattern pattern = Pattern.compile("<" + tag + ">([\\s\\S]*?)</" + tag + ">");
-        Matcher matcher = pattern.matcher(text);
-        if (matcher.find()) {
-            return matcher.group(1);
+        String openTag = "<" + tag + ">";
+        String closeTag = "</" + tag + ">";
+        int start = text.indexOf(openTag);
+        if (start == -1) {
+            throw new RuntimeException("Brak znacznika " + openTag + " w odpowiedzi AI!");
         }
-        throw new RuntimeException("Brak znacznika <" + tag + "> w odpowiedzi AI!");
+        start += openTag.length();
+        int end = text.indexOf(closeTag, start);
+        if (end == -1) {
+            throw new RuntimeException("Brak zamykającego znacznika " + closeTag + " w odpowiedzi AI!");
+        }
+        return text.substring(start, end);
+    }
+
+    private static String stripMarkdownFences(String content) {
+        String trimmed = content.trim();
+        if (trimmed.startsWith("```")) {
+            int firstNewline = trimmed.indexOf('\n');
+            if (firstNewline != -1) {
+                trimmed = trimmed.substring(firstNewline + 1);
+            }
+        }
+        if (trimmed.endsWith("```")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 3);
+        }
+        return trimmed.trim();
     }
 }
