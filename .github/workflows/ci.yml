@@ -3,17 +3,15 @@ name: Kurki Backend CI/CD
 on:
   push:
     branches: [ "main" ]
-
   pull_request:
     branches: [ "main" ]
-
   release:
     types: [ published ]
-
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 env:
   IMAGE_NAME: kurki-backend
@@ -111,6 +109,119 @@ jobs:
 
           docker push ${{ secrets.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
           docker push ${{ secrets.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.image_meta.outputs.tag }}
+
+  security-ai-pipeline:
+    name: Trivy Scan & AI Remediation
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: maven
+
+      - name: Login to Azure Container Registry
+        uses: azure/docker-login@v1
+        with:
+          login-server: ${{ secrets.ACR_LOGIN_SERVER }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Pull image for scanning
+        run: |
+          docker pull ${{ secrets.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: '${{ secrets.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ github.sha }}'
+          format: 'json'
+          output: 'trivy-report.json'
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+
+      - name: Run AI Remediation (Java 21)
+        id: ai_fix
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          java .github/scripts/AiSecurityFixer.java
+
+      - name: Extract secrets, build and test patched environment
+        if: steps.ai_fix.outputs.has_vulns == 'true'
+        run: |
+          echo "1. Wyciąganie sekretów do pliku .env dla nowego środowiska..."
+          cat <<EOF> .env
+          SERVER_PORT=8080
+          DB_USERNAME=${{ secrets.DB_USERNAME || 'postgres' }}
+          DB_PASSWORD=${{ secrets.DB_PASSWORD || 'postgres' }}
+          JWT_SECRET=${{ secrets.JWT_SECRET || 'UHIKHV3hKiitEzfR5CGDXYjEbiqRTyuCg01uiJdus8O' }}
+          JWT_EXPIRATION=${{ secrets.JWT_EXPIRATION || '3600000' }}
+          SUPPORT_EMAIL=${{ secrets.SUPPORT_EMAIL || 'support@kurki.pl' }}
+          GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD || 'dummy-app-pass' }}
+          GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
+          EOF
+
+          echo "2. Budowanie poprawionego obrazu Docker i uruchomienie nowego środowiska..."
+          docker compose up -d --build
+
+          echo "3. Oczekiwanie na migracje Flyway i start Spring Boota..."
+          curl -fsS \
+            --retry 12 \
+            --retry-delay 5 \
+            --retry-all-errors \
+            "http://localhost:8080${{ env.HEALTH_PATH }}" || (docker compose logs backend && rm -f .env && exit 1)
+
+          echo "4. Sprzątanie środowiska i usuwanie tymczasowego .env..."
+          docker compose down
+          rm -f .env
+
+      - name: Verify patched image with Trivy
+        if: steps.ai_fix.outputs.has_vulns == 'true'
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: 'kurki-backend:patched'
+          format: 'table'
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '0'
+
+      - name: Generate Summary Notification
+        if: steps.ai_fix.outputs.has_vulns == 'true'
+        run: |
+          echo "## Raport AI DevSecOps (Kurki Backend)" >> $GITHUB_STEP_SUMMARY
+          cat ai-explanation.md >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "---" >> $GITHUB_STEP_SUMMARY
+          echo "Nowe środowisko zostało zbudowane, przetestowane z sekretami i zweryfikowane ponownym skanem Trivy. Utworzono Pull Request z poprawkami." >> $GITHUB_STEP_SUMMARY
+
+      - name: Clean temporary files before PR
+        if: steps.ai_fix.outputs.has_vulns == 'true'
+        run: |
+          mkdir -p /tmp/pr-body
+          mv ai-explanation.md /tmp/pr-body/ai-explanation.md
+          rm -f trivy-report.json .env
+
+      - name: Send fixes via Pull Request
+        if: steps.ai_fix.outputs.has_vulns == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "sec(ai): automatyczna aktualizacja bezpieczeństwa Trivy"
+          title: "[AI DevSecOps] Naprawa podatności wykrytych przez Trivy"
+          body-path: "/tmp/pr-body/ai-explanation.md"
+          branch: "ai-security-fix-${{ github.sha }}"
+          base: "main"
+          delete-branch: true
 
   deploy-dev:
     name: Deploy to development

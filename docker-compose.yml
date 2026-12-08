@@ -22,6 +22,7 @@ services:
   backend:
     build:
       context: .
+    image: kurki-backend:patched
     container_name: kurki_backend
     restart: on-failure
     ports:
@@ -32,6 +33,11 @@ services:
       DB_URL: jdbc:postgresql://db:5432/kurki_db
       DB_USERNAME: ${DB_USERNAME}
       DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRATION: ${JWT_EXPIRATION}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
     depends_on:
       db:
         condition: service_healthy
