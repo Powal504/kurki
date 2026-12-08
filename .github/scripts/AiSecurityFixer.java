@@ -46,7 +46,8 @@ public class AiSecurityFixer {
                 ZADANIE:
                 1. Zaktualizuj Dockerfile (np. dodaj 'RUN apk update && apk upgrade --no-cache' w obrazie runtime lub podbij tagi obrazów bazowych).
                 2. Zaktualizuj wersje zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc lub dodaj sekcję <dependencyManagement> nadpisującą podatne biblioteki przechodnie jak netty, jackson, tomcat, postgresql). Nie podbijaj io.jsonwebtoken powyżej 0.11.5, aby nie zepsuć kompatybilności API w JwtService.
-                3. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (nie używaj bloków ```):
+                3. Używaj wyłącznie rzeczywistych, istniejących wersji bibliotek w Maven Central.
+                4. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (nie używaj bloków ```):
                 
                 <EXPLANATION>
                 Krótkie podsumowanie po polsku w Markdown: jakie CVE znaleziono i które pakiety w pom.xml / Dockerfile zostały zaktualizowane.
@@ -75,7 +76,7 @@ public class AiSecurityFixer {
 
         HttpClient client = HttpClient.newHttpClient();
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey))
+                .uri(URI.create("[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=)" + apiKey))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();
@@ -129,13 +130,19 @@ public class AiSecurityFixer {
             for (int i = startQuote + 1; i < json.length(); i++) {
                 char c = json.charAt(i);
                 if (escaped) {
-                    switch (c) {
-                        case 'n' -> sb.append('\n');
-                        case 'r' -> sb.append('\r');
-                        case 't' -> sb.append('\t');
-                        case '\\' -> sb.append('\\');
-                        case '"' -> sb.append('"');
-                        default -> sb.append(c);
+                    if (c == 'u' && i + 4 < json.length()) {
+                        String hex = json.substring(i + 1, i + 5);
+                        sb.append((char) Integer.parseInt(hex, 16));
+                        i += 4;
+                    } else {
+                        switch (c) {
+                            case 'n' -> sb.append('\n');
+                            case 'r' -> sb.append('\r');
+                            case 't' -> sb.append('\t');
+                            case '\\' -> sb.append('\\');
+                            case '"' -> sb.append('"');
+                            default -> sb.append(c);
+                        }
                     }
                     escaped = false;
                 } else if (c == '\\') {
