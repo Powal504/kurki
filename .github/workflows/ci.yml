@@ -61,10 +61,6 @@ jobs:
           DB_URL: jdbc:postgresql://localhost:5432/kurki_test
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
-          JWT_SECRET: ${{ secrets.JWT_SECRET  }}
-          JWT_EXPIRATION: ${{ secrets.JWT_EXPIRATION}}
-          SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD}}
           GEMINI_API_KEY: dummy-key
           GEMINI_API_URL: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent
         run: ./mvnw clean test -B
@@ -167,7 +163,7 @@ jobs:
           SERVER_PORT=8080
           DB_USERNAME=${{ secrets.DB_USERNAME || 'postgres' }}
           DB_PASSWORD=${{ secrets.DB_PASSWORD || 'postgres' }}
-          JWT_SECRET=${{ secrets.JWT_SECRET || '404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970' }}
+          JWT_SECRET=${{ secrets.JWT_SECRET || 'UHIKHV3hKiitEzfR5CGDXYjEbiqRTyuCg01uiJdus8O' }}
           JWT_EXPIRATION=${{ secrets.JWT_EXPIRATION || '3600000' }}
           SUPPORT_EMAIL=${{ secrets.SUPPORT_EMAIL || 'support@kurki.pl' }}
           GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD || 'dummy-app-pass' }}
@@ -199,9 +195,20 @@ jobs:
           ignore-unfixed: true
           exit-code: '0'
 
-      - name: Clean temporary report files before PR
+      - name: Generate Summary Notification
         if: steps.ai_fix.outputs.has_vulns == 'true'
         run: |
+          echo "## Raport AI DevSecOps (Kurki Backend)" >> $GITHUB_STEP_SUMMARY
+          cat ai-explanation.md >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "---" >> $GITHUB_STEP_SUMMARY
+          echo "Nowe środowisko zostało zbudowane, przetestowane z sekretami i zweryfikowane ponownym skanem Trivy. Utworzono Pull Request z poprawkami." >> $GITHUB_STEP_SUMMARY
+
+      - name: Clean temporary files before PR
+        if: steps.ai_fix.outputs.has_vulns == 'true'
+        run: |
+          mkdir -p /tmp/pr-body
+          mv ai-explanation.md /tmp/pr-body/ai-explanation.md
           rm -f trivy-report.json .env
 
       - name: Send fixes via Pull Request
@@ -211,19 +218,10 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           commit-message: "sec(ai): automatyczna aktualizacja bezpieczeństwa Trivy"
           title: "[AI DevSecOps] Naprawa podatności wykrytych przez Trivy"
-          body-path: "ai-explanation.md"
+          body-path: "/tmp/pr-body/ai-explanation.md"
           branch: "ai-security-fix-${{ github.sha }}"
           base: "main"
           delete-branch: true
-
-      - name: Generate Summary Notification
-        if: steps.ai_fix.outputs.has_vulns == 'true'
-        run: |
-          echo "## Raport AI DevSecOps (Kurki Backend)" >> $GITHUB_STEP_SUMMARY
-          cat ai-explanation.md >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "---" >> $GITHUB_STEP_SUMMARY
-          echo "Nowe środowisko zostało zbudowane, przetestowane z sekretami i zweryfikowane ponownym skanem Trivy. Utworzono Pull Request z poprawkami." >> $GITHUB_STEP_SUMMARY
 
   deploy-dev:
     name: Deploy to development
