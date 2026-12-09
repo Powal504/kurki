@@ -113,6 +113,10 @@ jobs:
   security-ai-pipeline:
     name: Trivy Scan & AI Remediation
     needs: build-and-push
+
+    outputs:
+      has_vulns: ${{ steps.ai_fix.outputs.has_vulns }}
+
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
@@ -184,6 +188,10 @@ jobs:
           docker compose down
           rm -f .env
 
+      - name: Rebuild patched Docker image
+        if: steps.ai_fix.outputs.has_vulns == 'true'
+        run: |
+          docker build -t kurki-backend:patched .
       - name: Verify patched image with Trivy
         if: steps.ai_fix.outputs.has_vulns == 'true'
         uses: aquasecurity/trivy-action@master
@@ -193,7 +201,7 @@ jobs:
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
-          exit-code: '0'
+          exit-code: '1'
 
       - name: Generate Summary Notification
         if: steps.ai_fix.outputs.has_vulns == 'true'
@@ -225,8 +233,16 @@ jobs:
 
   deploy-dev:
     name: Deploy to development
-    needs: build-and-push
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    needs:
+      - build-and-push
+      - security-ai-pipeline
+
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      needs.security-ai-pipeline.outputs.has_vulns != 'true'
+
     runs-on: ubuntu-latest
     environment: integration
 
