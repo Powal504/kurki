@@ -75,9 +75,13 @@ public class AiSecurityFixer {
                 """.formatted(escapedPrompt);
 
         HttpClient client = HttpClient.newHttpClient();
+
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=)" + apiKey))
+                .uri(URI.create(
+                        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+                ))
                 .header("Content-Type", "application/json")
+                .header("x-goog-api-key", apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();
 
@@ -107,10 +111,13 @@ public class AiSecurityFixer {
     }
 
     private static String escapeJson(String input) {
-        return input.replace("\\", "\\\\")
+        return input
+                .replace("\\", "\\\\")
                 .replace("\"", "\\\"")
-                .replace("\r", "\\r")
+                .replace("\b", "\\b")
+                .replace("\f", "\\f")
                 .replace("\n", "\\n")
+                .replace("\r", "\\r")
                 .replace("\t", "\\t");
     }
 
