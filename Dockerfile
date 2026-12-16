@@ -11,6 +11,8 @@ FROM eclipse-temurin:21-jre-alpine
 
 WORKDIR /app
 
+RUN apk update && apk upgrade --no-cache
+
 COPY --from=build /app/target/*.jar app.jar
 
 ENV SERVER_PORT=8080
