@@ -97,35 +97,27 @@ public class AiSecurityFixer {
         if (!pom.contains("<properties>")) {
             return pom;
         }
-        StringBuilder propsToInject = new StringBuilder();
-        if (trivyReport.contains("spring-webmvc") || trivyReport.contains("spring-webflux") || trivyReport.contains("spring-expression")) {
-            if (!pom.contains("<spring-framework.version>")) {
-                propsToInject.append("\n        <spring-framework.version>6.2.19</spring-framework.version>");
-            }
-        }
-        if (trivyReport.contains("tomcat-embed-core") && !pom.contains("<tomcat.version>")) {
-            propsToInject.append("\n        <tomcat.version>10.1.59</tomcat.version>");
-        }
-        if (trivyReport.contains("netty-") && !pom.contains("<netty.version>")) {
-            propsToInject.append("\n        <netty.version>4.1.137.Final</netty.version>");
-        }
-        if (trivyReport.contains("jackson-") && !pom.contains("<jackson-bom.version>")) {
-            propsToInject.append("\n        <jackson-bom.version>2.21.7</jackson-bom.version>");
-        }
-        if (trivyReport.contains("org.postgresql:postgresql") && !pom.contains("<postgresql.version>")) {
-            propsToInject.append("\n        <postgresql.version>42.7.12</postgresql.version>");
-        }
-        if (trivyReport.contains("micrometer-core") && !pom.contains("<micrometer.version>")) {
-            propsToInject.append("\n        <micrometer.version>1.15.12</micrometer.version>");
-        }
-        if (trivyReport.contains("spring-data-commons") && !pom.contains("<spring-data-bom.version>")) {
-            propsToInject.append("\n        <spring-data-bom.version>2025.0.12</spring-data-bom.version>");
-        }
-
-        if (!propsToInject.isEmpty()) {
-            return pom.replace("<properties>", "<properties>" + propsToInject);
-        }
+        pom = upsertProperty(pom, "spring-framework.version", "6.2.19",
+                trivyReport.contains("spring-webmvc") || trivyReport.contains("spring-webflux") || trivyReport.contains("spring-expression"));
+        pom = upsertProperty(pom, "tomcat.version", "10.1.59", trivyReport.contains("tomcat-embed-core"));
+        pom = upsertProperty(pom, "netty.version", "4.1.137.Final", trivyReport.contains("netty-"));
+        pom = upsertProperty(pom, "jackson-bom.version", "2.21.7", trivyReport.contains("jackson-"));
+        pom = upsertProperty(pom, "postgresql.version", "42.7.12", trivyReport.contains("org.postgresql:postgresql"));
+        pom = upsertProperty(pom, "micrometer.version", "1.15.12", trivyReport.contains("micrometer-core"));
+        pom = upsertProperty(pom, "spring-data-bom.version", "2025.0.12", trivyReport.contains("spring-data-commons"));
         return pom;
+    }
+
+    private static String upsertProperty(String pom, String name, String targetVersion, boolean condition) {
+        if (!condition) {
+            return pom;
+        }
+        String openTag = "<" + name + ">";
+        String closeTag = "</" + name + ">";
+        if (pom.contains(openTag) && pom.contains(closeTag)) {
+            return pom.replaceAll(openTag + ".*?" + closeTag, openTag + targetVersion + closeTag);
+        }
+        return pom.replace("<properties>", "<properties>\n        " + openTag + targetVersion + closeTag);
     }
 
     private static String buildRequestBody(String model, String prompt) {
@@ -219,7 +211,7 @@ public class AiSecurityFixer {
                 %s
                 ZADANIE:
                 1. Zaktualizuj Dockerfile (dodaj 'RUN apk update && apk upgrade --no-cache' w obrazie runtime lub podbij tagi obrazów bazowych).
-                2. Aby załatać podatności w bibliotekach zarządzanych przez Spring Boot, podbij wersję `spring-boot-starter-parent` (do najnowszej wersji patchowej z linii 3.5.x), ORAZ jawnie nadpisz w sekcji `<properties>` pliku `pom.xml` właściwości odpowiadające bibliotekom z raportu Trivy (np. `<spring-framework.version>6.2.19</spring-framework.version>`, `<tomcat.version>`, `<netty.version>`, `<jackson-bom.version>`, `<postgresql.version>`, `<micrometer.version>`) do ich wersji `FixedVersion` z odpowiedniej gałęzi. Nie zmieniaj major wersji Spring Boota na 4.x ani Spring Framework na 7.x.
+                2. Aby załatać podatności w bibliotekach zarządzanych przez Spring Boot, podbij wersję `spring-boot-starter-parent` (do najnowszej wersji patchowej z linii 3.5.x), ORAZ jawnie nadpisz w sekcji `<properties>` pliku `pom.xml` właściwości odpowiadające bibliotekom z raportu Trivy (np. `<spring-framework.version>6.2.19</spring-framework.version>`, `<tomcat.version>10.1.59</tomcat.version>`, `<netty.version>4.1.137.Final</netty.version>`, `<jackson-bom.version>2.21.7</jackson-bom.version>`, `<postgresql.version>42.7.12</postgresql.version>`, `<micrometer.version>1.15.12</micrometer.version>`) do ich wersji `FixedVersion` z odpowiedniej gałęzi. Nie zmieniaj major wersji Spring Boota na 4.x ani Spring Framework na 7.x.
                 3. Zaktualizuj wersje bezpośrednich zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc, postgresql, commons-text), jeśli raport Trivy wskazuje na ich podatności. Nie podbijaj `io.jsonwebtoken` powyżej `0.11.5`.
                 4. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (bez bloków ``` oraz bez pomijania fragmentów pliku pom.xml):
                 
