@@ -151,7 +151,7 @@ public class AiSecurityFixer {
                 %s
                 ZADANIE:
                 1. Zaktualizuj Dockerfile (dodaj 'RUN apk update && apk upgrade --no-cache' w obrazie runtime lub podbij tagi obrazów bazowych).
-                2. Aby załatać podatności w bibliotekach zarządzanych przez Spring Boot (np. Tomcat, Jackson, Netty, Spring Security), w pierwszej kolejności podbij wersję `spring-boot-starter-parent` (do najnowszej istniejącej wersji patchowej z linii 3.5.x) zamiast ręcznie nadpisywać pojedyncze artefakty takie jak `tomcat-embed-core`.
+                2. Aby załatać podatności w bibliotekach zarządzanych przez Spring Boot (np. Spring Framework, Tomcat, Jackson, Netty, Spring Security), podbij wersję `spring-boot-starter-parent` (do najnowszej wersji patchowej z linii 3.5.x), A JEŻELI raport Trivy wskazuje na jeszcze nowszą wersję poprawioną (`FixedVersion`, np. `spring-framework` w wersji `6.2.19` lub nowszej dostępnej w linii 6.2.x), jawnie nadpisz odpowiednią właściwość w sekcji `<properties>` pliku `pom.xml` (np. `<spring-framework.version>6.2.19</spring-framework.version>`). Nie zmieniaj major wersji Spring Boota na 4.x ani Spring Framework na 7.x.
                 3. Zaktualizuj wersje bezpośrednich zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc, postgresql, commons-text), jeśli raport Trivy wskazuje na ich podatności. Nie podbijaj `io.jsonwebtoken` powyżej `0.11.5`.
                 4. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (bez bloków ```):
                 
