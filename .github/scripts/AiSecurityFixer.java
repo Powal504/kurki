@@ -105,7 +105,9 @@ public class AiSecurityFixer {
 
     private static HttpResponse<String> sendWithRetry(HttpClient client, String apiKey, String model, String requestBody) throws Exception {
         String currentModel = model;
-        for (int i = 0; i < 3; i++) {
+        HttpResponse<String> lastResponse = null;
+
+        for (int i = 0; i < 4; i++) {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + currentModel + ":generateContent"))
                     .header("Content-Type", "application/json")
@@ -114,15 +116,23 @@ public class AiSecurityFixer {
                     .build();
 
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 429) {
+            lastResponse = response;
+            int code = response.statusCode();
+
+            if (code == 200) {
                 return response;
             }
 
-            System.out.println("Otrzymano HTTP 429 (limit zapytań) dla " + currentModel + ". Czekam 20s i przełączam na gemini-2.5-flash-lite...");
-            currentModel = "gemini-2.5-flash-lite";
-            Thread.sleep(20_000);
+            if (code == 429 || code == 500 || code == 502 || code == 503 || code == 504) {
+                System.out.printf("Otrzymano HTTP %d dla %s. Czekam 15s i przełączam na gemini-2.5-flash-lite...%n", code, currentModel);
+                currentModel = "gemini-2.5-flash-lite";
+                Thread.sleep(15_000);
+                continue;
+            }
+
+            return response;
         }
-        throw new RuntimeException("Przekroczono limit darmowego planu Gemini API (HTTP 429). Sprawdź klucze/limity w Google AI Studio.");
+        return lastResponse;
     }
 
     private static String buildPrompt(String trivyReport, String dockerfile, String pomXml, String lastErrorFeedback) {
