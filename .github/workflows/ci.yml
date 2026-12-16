@@ -62,7 +62,7 @@ jobs:
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
           GEMINI_API_KEY: dummy-key
-          GEMINI_API_URL: [https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent)
+          GEMINI_API_URL: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
         run: ./mvnw clean test -B
 
       - name: Show test reports after failure
