@@ -71,6 +71,8 @@ public class SecurityConfiguration {
         configuration.setAllowedOriginPatterns(List.of(
                 "http://localhost:5173",
                 "http://localhost:8080",
+                "https://kurki-front-ca6.pages.dev",
+                "https://*.kurki-front-ca6.pages.dev",
                 "https://kurki-frontend-app.happywave-0059b994.polandcentral.azurecontainerapps.io",
                 "https://kurki-front.pages.dev",
                 "https://*.kurki-front.pages.dev"
