@@ -151,6 +151,7 @@ jobs:
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
+          trivyignores: '.trivyignore'
 
       - name: Run AI Remediation (Java 21)
         id: ai_fix
@@ -175,17 +176,17 @@ jobs:
           GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
           MANAGEMENT_HEALTH_MAIL_ENABLED=false
           EOF
-            
+
           echo "2. Budowanie poprawionego obrazu Docker i uruchomienie nowego środowiska..."
           docker compose up -d --build
-          
+
           echo "3. Oczekiwanie na migracje Flyway i start Spring Boota..."
           curl -fsS \
             --retry 12 \
             --retry-delay 5 \
             --retry-all-errors \
-          "http://localhost:8080${{ env.HEALTH_PATH }}" || (curl -s "http://localhost:8080${{ env.HEALTH_PATH }}" || true; docker compose logs backend && rm -f .env && exit 1)
-            
+            "http://localhost:8080${{ env.HEALTH_PATH }}" || (curl -s "http://localhost:8080${{ env.HEALTH_PATH }}" || true; docker compose logs backend && rm -f .env && exit 1)
+
           echo "4. Sprzątanie środowiska i usuwanie tymczasowego .env..."
           docker compose down
           rm -f .env
@@ -204,6 +205,7 @@ jobs:
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
+          trivyignores: '.trivyignore'
           exit-code: '1'
 
       - name: Generate Summary Notification
