@@ -81,7 +81,7 @@ public class AiSecurityFixer {
             Files.writeString(Path.of("Dockerfile"), newDockerfile + "\n");
             Files.writeString(Path.of("pom.xml"), newPom + "\n");
 
-            System.out.println("Weryfikuję poprawność zależności Mavena (./mvnw dependency:resolve -B)...");
+            System.out.println("Weryfikuję poprawność zależności Mavena (mvn dependency:resolve -B)...");
             MavenResult mvnResult = verifyMavenDependencies();
 
             if (mvnResult.success) {
@@ -149,8 +149,8 @@ public class AiSecurityFixer {
         try {
             boolean isWindows = System.getProperty("os.name").toLowerCase().contains("win");
             ProcessBuilder pb = isWindows
-                    ? new ProcessBuilder("cmd.exe", "/c", "mvnw.cmd", "dependency:resolve", "-B", "-ntp")
-                    : new ProcessBuilder("./mvnw", "dependency:resolve", "-B", "-ntp");
+                    ? new ProcessBuilder("cmd.exe", "/c", "mvn", "dependency:resolve", "-B", "-ntp")
+                    : new ProcessBuilder("mvn", "dependency:resolve", "-B", "-ntp");
 
             pb.redirectErrorStream(true);
             Process process = pb.start();
@@ -159,7 +159,7 @@ public class AiSecurityFixer {
 
             if (!finished) {
                 process.destroyForcibly();
-                return new MavenResult(false, "Przekroczono limit czasu (5 minut) podczas wykonywania mvnw dependency:resolve.");
+                return new MavenResult(false, "Przekroczono limit czasu (5 minut) podczas wykonywania mvn dependency:resolve.");
             }
 
             if (process.exitValue() == 0) {
