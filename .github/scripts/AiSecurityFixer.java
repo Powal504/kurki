@@ -49,21 +49,9 @@ public class AiSecurityFixer {
             System.out.printf("=== Próba %d/%d generowania poprawki (model: %s) ===%n", attempt, MAX_ATTEMPTS, model);
 
             String prompt = buildPrompt(trivyReport, originalDockerfile, originalPomXml, lastErrorFeedback);
-            String requestBody = """
-                    {
-                      "contents": [{
-                        "parts": [{"text": "%s"}]
-                      }],
-                      "generationConfig": {
-                        "temperature": 0.2,
-                        "thinkingConfig": {
-                          "thinkingBudget": 0
-                        }
-                      }
-                    }
-                    """.formatted(escapeJson(prompt));
+            String requestBody = buildRequestBody(model, prompt);
 
-            HttpResponse<String> response = sendWithRetry(client, apiKey, model, requestBody);
+            HttpResponse<String> response = sendWithRetry(client, apiKey, model, prompt, requestBody);
             if (response.statusCode() != 200) {
                 throw new RuntimeException("Błąd Gemini API (" + response.statusCode() + "): " + response.body());
             }
@@ -92,7 +80,7 @@ public class AiSecurityFixer {
                 lastErrorFeedback = mvnResult.errorTail;
             } catch (Exception parseEx) {
                 System.err.println("Błąd parsowania odpowiedzi AI w próbie #" + attempt + ": " + parseEx.getMessage());
-                lastErrorFeedback = "Poprzednia odpowiedź nie zawierała poprawnych znaczników <EXPLANATION>...</EXPLANATION>, <DOCKERFILE>...</DOCKERFILE> i <POM>...</POM>. Zwróć dokładnie te trzy bloki.";
+                lastErrorFeedback = "Poprzednia odpowiedź nie zawierała poprawnych znaczników <EXPLANATION>...</EXPLANATION>, <DOCKERFILE>...</DOCKERFILE> i <POM>...</POM>. Zwróć dokładnie te trzy bloki w całości, bez skracania pliku pom.xml.";
             }
 
             Files.writeString(Path.of("Dockerfile"), originalDockerfile);
@@ -103,8 +91,40 @@ public class AiSecurityFixer {
         throw new RuntimeException("Nie udało się wygenerować poprawnego pliku pom.xml po " + MAX_ATTEMPTS + " próbach. Ostatni błąd:\n" + lastErrorFeedback);
     }
 
-    private static HttpResponse<String> sendWithRetry(HttpClient client, String apiKey, String model, String requestBody) throws Exception {
+    private static String buildRequestBody(String model, String prompt) {
+        String generationConfig;
+        if (model.startsWith("gemini-2.5")) {
+            generationConfig = """
+                    "generationConfig": {
+                      "temperature": 0.2,
+                      "maxOutputTokens": 16384,
+                      "thinkingConfig": {
+                        "thinkingBudget": 0
+                      }
+                    }
+                    """;
+        } else {
+            generationConfig = """
+                    "generationConfig": {
+                      "temperature": 0.2,
+                      "maxOutputTokens": 16384
+                    }
+                    """;
+        }
+
+        return """
+                {
+                  "contents": [{
+                    "parts": [{"text": "%s"}]
+                  }],
+                  %s
+                }
+                """.formatted(escapeJson(prompt), generationConfig);
+    }
+
+    private static HttpResponse<String> sendWithRetry(HttpClient client, String apiKey, String model, String prompt, String initialRequestBody) throws Exception {
         String currentModel = model;
+        String currentBody = initialRequestBody;
         HttpResponse<String> lastResponse = null;
 
         for (int i = 0; i < 4; i++) {
@@ -112,7 +132,7 @@ public class AiSecurityFixer {
                     .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + currentModel + ":generateContent"))
                     .header("Content-Type", "application/json")
                     .header("x-goog-api-key", apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                    .POST(HttpRequest.BodyPublishers.ofString(currentBody))
                     .build();
 
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -126,6 +146,7 @@ public class AiSecurityFixer {
             if (code == 429 || code == 500 || code == 502 || code == 503 || code == 504) {
                 System.out.printf("Otrzymano HTTP %d dla %s. Czekam 15s i przełączam na gemini-3.5-flash-lite...%n", code, currentModel);
                 currentModel = "gemini-3.5-flash-lite";
+                currentBody = buildRequestBody(currentModel, prompt);
                 Thread.sleep(15_000);
                 continue;
             }
@@ -142,7 +163,7 @@ public class AiSecurityFixer {
                     
                     UWAGA — POPRZEDNIA PRÓBA ZAKOŃCZYŁA SIĘ BŁĘDEM:
                     %s
-                    Popraw ten błąd, użyj wyłącznie istniejących wersji w Maven Central i zachowaj wszystkie trzy znaczniki XML!
+                    Popraw ten błąd, użyj wyłącznie istniejących wersji w Maven Central i zachowaj wszystkie trzy znaczniki XML w całości!
                     """.formatted(lastErrorFeedback);
         }
 
@@ -163,7 +184,7 @@ public class AiSecurityFixer {
                 1. Zaktualizuj Dockerfile (dodaj 'RUN apk update && apk upgrade --no-cache' w obrazie runtime lub podbij tagi obrazów bazowych).
                 2. Aby załatać podatności w bibliotekach zarządzanych przez Spring Boot (np. Spring Framework, Tomcat, Jackson, Netty, Spring Security), podbij wersję `spring-boot-starter-parent` (do najnowszej wersji patchowej z linii 3.5.x), A JEŻELI raport Trivy wskazuje na jeszcze nowszą wersję poprawioną (`FixedVersion`, np. `spring-framework` w wersji `6.2.19` lub nowszej dostępnej w linii 6.2.x), jawnie nadpisz odpowiednią właściwość w sekcji `<properties>` pliku `pom.xml` (np. `<spring-framework.version>6.2.19</spring-framework.version>`). Nie zmieniaj major wersji Spring Boota na 4.x ani Spring Framework na 7.x.
                 3. Zaktualizuj wersje bezpośrednich zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc, postgresql, commons-text), jeśli raport Trivy wskazuje na ich podatności. Nie podbijaj `io.jsonwebtoken` powyżej `0.11.5`.
-                4. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (bez bloków ```):
+                4. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (bez bloków ``` oraz bez pomijania fragmentów pliku pom.xml):
                 
                 <EXPLANATION>
                 Krótkie podsumowanie po polsku w Markdown: jakie CVE znaleziono i które pakiety w pom.xml / Dockerfile zostały zaktualizowane.
