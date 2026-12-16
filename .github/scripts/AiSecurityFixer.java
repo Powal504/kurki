@@ -11,17 +11,21 @@ import java.util.concurrent.TimeUnit;
 public class AiSecurityFixer {
 
     private static final int MAX_ATTEMPTS = 3;
+    private static final String[] MODELS = {
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite"
+    };
 
     public static void main(String[] args) throws Exception {
-        Path reportPath = Path.of("trivy-report.json");
+        Path reportPath = Path.of("trivy-report.txt");
         if (!Files.exists(reportPath)) {
             System.out.println("Brak raportu Trivy.");
             writeGithubOutput("has_vulns=false");
             return;
         }
 
-        String trivyJson = Files.readString(reportPath);
-        if (!trivyJson.contains("\"VulnerabilityID\"")) {
+        String trivyReport = Files.readString(reportPath);
+        if (!trivyReport.contains("CVE-") && !trivyReport.contains("GHSA-")) {
             System.out.println("Brak podatności HIGH/CRITICAL! Obraz jest czysty.");
             writeGithubOutput("has_vulns=false");
             return;
@@ -41,32 +45,19 @@ public class AiSecurityFixer {
         HttpClient client = HttpClient.newHttpClient();
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-            System.out.printf("=== Próba %d/%d generowania poprawki przez Gemini AI ===%n", attempt, MAX_ATTEMPTS);
+            String model = MODELS[Math.min(attempt - 1, MODELS.length - 1)];
+            System.out.printf("=== Próba %d/%d generowania poprawki (model: %s) ===%n", attempt, MAX_ATTEMPTS, model);
 
-            String prompt = buildPrompt(trivyJson, originalDockerfile, originalPomXml, lastMavenError);
-            String escapedPrompt = escapeJson(prompt);
-
+            String prompt = buildPrompt(trivyReport, originalDockerfile, originalPomXml, lastMavenError);
             String requestBody = """
                     {
                       "contents": [{
                         "parts": [{"text": "%s"}]
-                      }],
-                      "tools": [
-                        { "google_search": {} }
-                      ]
+                      }]
                     }
-                    """.formatted(escapedPrompt);
+                    """.formatted(escapeJson(prompt));
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(
-                            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-                    ))
-                    .header("Content-Type", "application/json")
-                    .header("x-goog-api-key", apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                    .build();
-
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = sendWithRetry(client, apiKey, model, requestBody);
             if (response.statusCode() != 200) {
                 throw new RuntimeException("Błąd Gemini API (" + response.statusCode() + "): " + response.body());
             }
@@ -93,7 +84,6 @@ public class AiSecurityFixer {
             System.err.println("Błąd rozwiązywania zależności w próbie #" + attempt + ":\n" + mvnResult.errorTail);
             lastMavenError = mvnResult.errorTail;
 
-            // Przywracamy oryginalne pliki przed kolejną próbą lub rzuceniem błędu
             Files.writeString(Path.of("Dockerfile"), originalDockerfile);
             Files.writeString(Path.of("pom.xml"), originalPomXml);
             Files.deleteIfExists(Path.of("ai-explanation.md"));
@@ -102,14 +92,36 @@ public class AiSecurityFixer {
         throw new RuntimeException("Nie udało się wygenerować poprawnego pliku pom.xml po " + MAX_ATTEMPTS + " próbach. Ostatni błąd Mavena:\n" + lastMavenError);
     }
 
-    private static String buildPrompt(String trivyJson, String dockerfile, String pomXml, String lastMavenError) {
+    private static HttpResponse<String> sendWithRetry(HttpClient client, String apiKey, String model, String requestBody) throws Exception {
+        String currentModel = model;
+        for (int i = 0; i < 3; i++) {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + currentModel + ":generateContent"))
+                    .header("Content-Type", "application/json")
+                    .header("x-goog-api-key", apiKey)
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                    .build();
+
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 429) {
+                return response;
+            }
+
+            System.out.println("Otrzymano HTTP 429 (limit zapytań) dla " + currentModel + ". Czekam 20s i przełączam na gemini-2.5-flash-lite...");
+            currentModel = "gemini-2.5-flash-lite";
+            Thread.sleep(20_000);
+        }
+        throw new RuntimeException("Przekroczono limit darmowego planu Gemini API (HTTP 429). Sprawdź klucze/limity w Google AI Studio.");
+    }
+
+    private static String buildPrompt(String trivyReport, String dockerfile, String pomXml, String lastMavenError) {
         String retryFeedback = "";
         if (lastMavenError != null && !lastMavenError.isBlank()) {
             retryFeedback = """
                     
-                    UWAGA — POPRZEDNIA PRÓBA ZAKOŃCZYŁA SIĘ BŁĘDEM KOMPILACJI / MAVEN:
+                    UWAGA — POPRZEDNIA PRÓBA ZAKOŃCZYŁA SIĘ BŁĘDEM MAVEN:
                     %s
-                    Popraw ten błąd! Upewnij się, że nie używasz nieistniejących numerów wersji artefaktów (zweryfikuj je w Google Search przed użyciem).
+                    Popraw ten błąd i użyj wyłącznie istniejących wersji w Maven Central!
                     """.formatted(lastMavenError);
         }
 
@@ -127,11 +139,10 @@ public class AiSecurityFixer {
                 %s
                 %s
                 ZADANIE:
-                1. Zaktualizuj Dockerfile (np. dodaj 'RUN apk update && apk upgrade --no-cache' w obrazie runtime lub podbij tagi obrazów bazowych).
+                1. Zaktualizuj Dockerfile (dodaj 'RUN apk update && apk upgrade --no-cache' w obrazie runtime lub podbij tagi obrazów bazowych).
                 2. Aby załatać podatności w bibliotekach zarządzanych przez Spring Boot (np. Tomcat, Jackson, Netty, Spring Security), w pierwszej kolejności podbij wersję `spring-boot-starter-parent` (do najnowszej istniejącej wersji patchowej z linii 3.5.x) zamiast ręcznie nadpisywać pojedyncze artefakty takie jak `tomcat-embed-core`.
-                3. Zaktualizuj wersje bezpośrednich zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc, postgresql), jeśli raport Trivy wskazuje na ich podatności. Nie podbijaj `io.jsonwebtoken` powyżej `0.11.5`, aby nie zepsuć kompatybilności API w JwtService.
-                4. Używaj WYŁĄCZNIE rzeczywistych, istniejących wersji bibliotek w Maven Central (zweryfikuj numery wersji za pomocą wyszukiwarki przed wpisaniem ich do pom.xml).
-                5. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (nie używaj bloków ```):
+                3. Zaktualizuj wersje bezpośrednich zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc, postgresql), jeśli raport Trivy wskazuje na ich podatności. Nie podbijaj `io.jsonwebtoken` powyżej `0.11.5`.
+                4. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (bez bloków ```):
                 
                 <EXPLANATION>
                 Krótkie podsumowanie po polsku w Markdown: jakie CVE znaleziono i które pakiety w pom.xml / Dockerfile zostały zaktualizowane.
@@ -142,7 +153,7 @@ public class AiSecurityFixer {
                 <POM>
                 Pełna zawartość poprawionego pliku pom.xml
                 </POM>
-                """.formatted(trivyJson, dockerfile, pomXml, retryFeedback);
+                """.formatted(trivyReport, dockerfile, pomXml, retryFeedback);
     }
 
     private static MavenResult verifyMavenDependencies() {
@@ -166,7 +177,6 @@ public class AiSecurityFixer {
                 return new MavenResult(true, "");
             }
 
-            // Wyciągamy ostatnie 35 linii logu Mavena (tam znajdują się komunikaty [ERROR])
             String[] lines = output.split("\\R");
             int start = Math.max(0, lines.length - 35);
             StringBuilder tail = new StringBuilder();
