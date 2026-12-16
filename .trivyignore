@@ -1,0 +1,7 @@
+# Wymaga migracji do Spring Framework 7.0.9 / Spring Boot 4.x
+CVE-2026-47884
+CVE-2026-47890
+CVE-2026-47892
+
+# Guava 33.7.2-android jest wariantem mobilnym; wersja JRE nie ma nowszego fixu w tej linii
+CVE-2026-102554
