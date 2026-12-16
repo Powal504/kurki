@@ -13,7 +13,7 @@ public class AiSecurityFixer {
     private static final int MAX_ATTEMPTS = 3;
     private static final String[] MODELS = {
             "gemini-2.5-flash",
-            "gemini-2.5-flash-lite"
+            "gemini-3.5-flash-lite"
     };
 
     public static void main(String[] args) throws Exception {
@@ -124,8 +124,8 @@ public class AiSecurityFixer {
             }
 
             if (code == 429 || code == 500 || code == 502 || code == 503 || code == 504) {
-                System.out.printf("Otrzymano HTTP %d dla %s. Czekam 15s i przełączam na gemini-2.5-flash-lite...%n", code, currentModel);
-                currentModel = "gemini-2.5-flash-lite";
+                System.out.printf("Otrzymano HTTP %d dla %s. Czekam 15s i przełączam na gemini-3.5-flash-lite...%n", code, currentModel);
+                currentModel = "gemini-3.5-flash-lite";
                 Thread.sleep(15_000);
                 continue;
             }
