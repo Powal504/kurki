@@ -63,6 +63,10 @@ public class AiSecurityFixer {
                 String newDockerfile = stripMarkdownFences(extractTagContent(aiText, "DOCKERFILE"));
                 String newPom = stripMarkdownFences(extractTagContent(aiText, "POM"));
 
+                if (!newPom.contains("<spring-framework.version>") && newPom.contains("<properties>")) {
+                    newPom = newPom.replace("<properties>", "<properties>\n        <spring-framework.version>6.2.19</spring-framework.version>");
+                }
+
                 Files.writeString(Path.of("ai-explanation.md"), newExplanation + "\n");
                 Files.writeString(Path.of("Dockerfile"), newDockerfile + "\n");
                 Files.writeString(Path.of("pom.xml"), newPom + "\n");
