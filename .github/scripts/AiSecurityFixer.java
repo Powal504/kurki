@@ -40,7 +40,7 @@ public class AiSecurityFixer {
 
         String originalDockerfile = Files.readString(Path.of("Dockerfile"));
         String originalPomXml = Files.readString(Path.of("pom.xml"));
-        String lastMavenError = null;
+        String lastErrorFeedback = null;
 
         HttpClient client = HttpClient.newHttpClient();
 
@@ -48,12 +48,18 @@ public class AiSecurityFixer {
             String model = MODELS[Math.min(attempt - 1, MODELS.length - 1)];
             System.out.printf("=== Próba %d/%d generowania poprawki (model: %s) ===%n", attempt, MAX_ATTEMPTS, model);
 
-            String prompt = buildPrompt(trivyReport, originalDockerfile, originalPomXml, lastMavenError);
+            String prompt = buildPrompt(trivyReport, originalDockerfile, originalPomXml, lastErrorFeedback);
             String requestBody = """
                     {
                       "contents": [{
                         "parts": [{"text": "%s"}]
-                      }]
+                      }],
+                      "generationConfig": {
+                        "temperature": 0.2,
+                        "thinkingConfig": {
+                          "thinkingBudget": 0
+                        }
+                      }
                     }
                     """.formatted(escapeJson(prompt));
 
@@ -62,34 +68,39 @@ public class AiSecurityFixer {
                 throw new RuntimeException("Błąd Gemini API (" + response.statusCode() + "): " + response.body());
             }
 
-            String aiText = extractTextFromGeminiResponse(response.body());
+            try {
+                String aiText = extractTextFromGeminiResponse(response.body());
 
-            String newExplanation = extractTagContent(aiText, "EXPLANATION").trim();
-            String newDockerfile = stripMarkdownFences(extractTagContent(aiText, "DOCKERFILE"));
-            String newPom = stripMarkdownFences(extractTagContent(aiText, "POM"));
+                String newExplanation = extractTagContent(aiText, "EXPLANATION").trim();
+                String newDockerfile = stripMarkdownFences(extractTagContent(aiText, "DOCKERFILE"));
+                String newPom = stripMarkdownFences(extractTagContent(aiText, "POM"));
 
-            Files.writeString(Path.of("ai-explanation.md"), newExplanation + "\n");
-            Files.writeString(Path.of("Dockerfile"), newDockerfile + "\n");
-            Files.writeString(Path.of("pom.xml"), newPom + "\n");
+                Files.writeString(Path.of("ai-explanation.md"), newExplanation + "\n");
+                Files.writeString(Path.of("Dockerfile"), newDockerfile + "\n");
+                Files.writeString(Path.of("pom.xml"), newPom + "\n");
 
-            System.out.println("Weryfikuję poprawność zależności Mavena (mvn dependency:resolve -B)...");
-            MavenResult mvnResult = verifyMavenDependencies();
+                System.out.println("Weryfikuję poprawność zależności Mavena (mvn dependency:resolve -B)...");
+                MavenResult mvnResult = verifyMavenDependencies();
 
-            if (mvnResult.success) {
-                System.out.println("Sukces! Zależności Mavena rozwiązały się poprawnie.");
-                writeGithubOutput("has_vulns=true");
-                return;
+                if (mvnResult.success) {
+                    System.out.println("Sukces! Zależności Mavena rozwiązały się poprawnie.");
+                    writeGithubOutput("has_vulns=true");
+                    return;
+                }
+
+                System.err.println("Błąd rozwiązywania zależności w próbie #" + attempt + ":\n" + mvnResult.errorTail);
+                lastErrorFeedback = mvnResult.errorTail;
+            } catch (Exception parseEx) {
+                System.err.println("Błąd parsowania odpowiedzi AI w próbie #" + attempt + ": " + parseEx.getMessage());
+                lastErrorFeedback = "Poprzednia odpowiedź nie zawierała poprawnych znaczników <EXPLANATION>...</EXPLANATION>, <DOCKERFILE>...</DOCKERFILE> i <POM>...</POM>. Zwróć dokładnie te trzy bloki.";
             }
-
-            System.err.println("Błąd rozwiązywania zależności w próbie #" + attempt + ":\n" + mvnResult.errorTail);
-            lastMavenError = mvnResult.errorTail;
 
             Files.writeString(Path.of("Dockerfile"), originalDockerfile);
             Files.writeString(Path.of("pom.xml"), originalPomXml);
             Files.deleteIfExists(Path.of("ai-explanation.md"));
         }
 
-        throw new RuntimeException("Nie udało się wygenerować poprawnego pliku pom.xml po " + MAX_ATTEMPTS + " próbach. Ostatni błąd Mavena:\n" + lastMavenError);
+        throw new RuntimeException("Nie udało się wygenerować poprawnego pliku pom.xml po " + MAX_ATTEMPTS + " próbach. Ostatni błąd:\n" + lastErrorFeedback);
     }
 
     private static HttpResponse<String> sendWithRetry(HttpClient client, String apiKey, String model, String requestBody) throws Exception {
@@ -114,15 +125,15 @@ public class AiSecurityFixer {
         throw new RuntimeException("Przekroczono limit darmowego planu Gemini API (HTTP 429). Sprawdź klucze/limity w Google AI Studio.");
     }
 
-    private static String buildPrompt(String trivyReport, String dockerfile, String pomXml, String lastMavenError) {
+    private static String buildPrompt(String trivyReport, String dockerfile, String pomXml, String lastErrorFeedback) {
         String retryFeedback = "";
-        if (lastMavenError != null && !lastMavenError.isBlank()) {
+        if (lastErrorFeedback != null && !lastErrorFeedback.isBlank()) {
             retryFeedback = """
                     
-                    UWAGA — POPRZEDNIA PRÓBA ZAKOŃCZYŁA SIĘ BŁĘDEM MAVEN:
+                    UWAGA — POPRZEDNIA PRÓBA ZAKOŃCZYŁA SIĘ BŁĘDEM:
                     %s
-                    Popraw ten błąd i użyj wyłącznie istniejących wersji w Maven Central!
-                    """.formatted(lastMavenError);
+                    Popraw ten błąd, użyj wyłącznie istniejących wersji w Maven Central i zachowaj wszystkie trzy znaczniki XML!
+                    """.formatted(lastErrorFeedback);
         }
 
         return """
@@ -141,7 +152,7 @@ public class AiSecurityFixer {
                 ZADANIE:
                 1. Zaktualizuj Dockerfile (dodaj 'RUN apk update && apk upgrade --no-cache' w obrazie runtime lub podbij tagi obrazów bazowych).
                 2. Aby załatać podatności w bibliotekach zarządzanych przez Spring Boot (np. Tomcat, Jackson, Netty, Spring Security), w pierwszej kolejności podbij wersję `spring-boot-starter-parent` (do najnowszej istniejącej wersji patchowej z linii 3.5.x) zamiast ręcznie nadpisywać pojedyncze artefakty takie jak `tomcat-embed-core`.
-                3. Zaktualizuj wersje bezpośrednich zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc, postgresql), jeśli raport Trivy wskazuje na ich podatności. Nie podbijaj `io.jsonwebtoken` powyżej `0.11.5`.
+                3. Zaktualizuj wersje bezpośrednich zależności w pom.xml (np. io.jsonwebtoken, google-api-services-gmail, springdoc, postgresql, commons-text), jeśli raport Trivy wskazuje na ich podatności. Nie podbijaj `io.jsonwebtoken` powyżej `0.11.5`.
                 4. Zwróć odpowiedź DOKŁADNIE w poniższym formacie przy użyciu znaczników XML (bez bloków ```):
                 
                 <EXPLANATION>
@@ -250,8 +261,12 @@ public class AiSecurityFixer {
                 }
             }
 
-            if (closed && sb.toString().contains("<POM>")) {
-                return sb.toString();
+            String candidate = sb.toString();
+            if (closed
+                    && candidate.contains("<EXPLANATION>")
+                    && candidate.contains("<DOCKERFILE>")
+                    && candidate.contains("<POM>")) {
+                return candidate;
             }
             keyIdx = json.indexOf(key, startQuote + 1);
         }
