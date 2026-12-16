@@ -168,7 +168,7 @@ jobs:
           SERVER_PORT=8080
           DB_USERNAME=${{ secrets.DB_USERNAME || 'postgres' }}
           DB_PASSWORD=${{ secrets.DB_PASSWORD || 'postgres' }}
-          JWT_SECRET=${{ secrets.JWT_SECRET || 'UHIKHV3hKiitEzfR5CGDXYjEbiqRTyuCg01uiJdus8O' }}
+          JWT_SECRET=$(openssl rand -hex 32)
           JWT_EXPIRATION=${{ secrets.JWT_EXPIRATION || '3600000' }}
           SUPPORT_EMAIL=${{ secrets.SUPPORT_EMAIL || 'support@kurki.pl' }}
           GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD || 'dummy-app-pass' }}
@@ -253,13 +253,6 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      - name: Configure development ingress
-        run: |
-          az containerapp ingress update \
-            --name ${{ env.DEV_CONTAINER_APP }} \
-            --resource-group ${{ env.RESOURCE_GROUP }} \
-            --target-port ${{ env.APP_PORT }}
-
       - name: Deploy backend to development
         run: |
           az containerapp update \
@@ -308,13 +301,6 @@ jobs:
         uses: azure/login@v1
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
-
-      - name: Configure production ingress
-        run: |
-          az containerapp ingress update \
-            --name ${{ env.PROD_CONTAINER_APP }} \
-            --resource-group ${{ env.RESOURCE_GROUP }} \
-            --target-port ${{ env.APP_PORT }}
 
       - name: Deploy backend release to production
         run: |
