@@ -223,6 +223,7 @@ jobs:
           mkdir -p /tmp/pr-body
           mv ai-explanation.md /tmp/pr-body/ai-explanation.md
           rm -f trivy-report.txt .env
+          rm -rf .cache
 
       - name: Send fixes via Pull Request
         if: steps.ai_fix.outputs.has_vulns == 'true'
